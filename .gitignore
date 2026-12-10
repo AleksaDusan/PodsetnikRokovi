@@ -1,0 +1,7 @@
+# radno stanje i logovi - pravi se na racunaru gde skripta radi
+stanje/
+*.log
+
+# prava konfiguracija sa UNC putanjom i mail adresama ostaje lokalno;
+# u repozitorijumu je samo podsetnik.config.primer.json
+podsetnik.config.json

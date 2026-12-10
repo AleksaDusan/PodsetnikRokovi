@@ -1,0 +1,557 @@
+﻿<#
+.SYNOPSIS
+    Dnevna provera rokova iz Excel tabele i slanje mail podsetnika preko Outlook-a.
+
+.DESCRIPTION
+    Skripta svakog dana:
+      1. procita Excel tabelu sa rokovima (sa mreznog diska, read-only),
+      2. uporedi je sa stanjem od proslog pokretanja (fajl stanje\stanje.json),
+      3. zabelezi promene (novi redovi, promenjeni rokovi, uklonjeni redovi),
+      4. za svaki dokument kome je rok za N dana (podrazumevano 3) posalje mail
+         po sablonu iz konfiguracije - i to samo jednom po roku.
+    Ako se rok u Excelu promeni, podsetnik za taj dokument se ponovo aktivira.
+
+.PARAMETER Konfiguracija
+    Putanja do podsetnik.config.json. Podrazumevano: isti folder kao skripta.
+
+.PARAMETER Pregled
+    Samo prikaze sta bi se poslalo. Ne salje mailove i ne menja fajl stanja.
+
+.PARAMETER SamoUcitajFunkcije
+    Sluzi za testiranje - ucita funkcije i izadje bez izvrsavanja.
+
+.EXAMPLE
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -Pregled
+
+.NOTES
+    Zahteva: Windows, instaliran Excel i Outlook, Windows PowerShell 5.1.
+    Outlook treba da je pokrenut da bi mail zaista izasao iz Outbox-a.
+#>
+[CmdletBinding()]
+param(
+    [string]$Konfiguracija,
+    [switch]$Pregled,
+    [switch]$SamoUcitajFunkcije
+)
+
+$script:LogFajl = $null
+
+# ---------------------------------------------------------------------------
+#  Pomocne funkcije
+# ---------------------------------------------------------------------------
+
+function Zapisi {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Tekst,
+        [ValidateSet('INFO', 'PROMENA', 'MAIL', 'UPOZORENJE', 'GRESKA')][string]$Nivo = 'INFO'
+    )
+    $linija = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Nivo.PadRight(10), $Tekst
+    if ($Nivo -eq 'GRESKA') { Write-Host $linija -ForegroundColor Red }
+    elseif ($Nivo -eq 'UPOZORENJE') { Write-Host $linija -ForegroundColor Yellow }
+    elseif ($Nivo -eq 'MAIL') { Write-Host $linija -ForegroundColor Cyan }
+    else { Write-Host $linija }
+
+    if ($script:LogFajl) {
+        try { Add-Content -LiteralPath $script:LogFajl -Value $linija -Encoding UTF8 } catch { }
+    }
+}
+
+function Procitaj-TekstFajla {
+    param([Parameter(Mandatory = $true)][string]$Putanja)
+    $tekst = Get-Content -LiteralPath $Putanja -Raw -Encoding UTF8
+    if ($null -eq $tekst) { return '' }
+    return $tekst.TrimStart([char]0xFEFF)   # skloni BOM ako ga ima
+}
+
+function Pretvori-UDatum {
+    <# Prihvata Excel serijski broj, DateTime ili tekst i vraca datum bez vremena (ili $null). #>
+    param($Vrednost)
+
+    if ($null -eq $Vrednost) { return $null }
+    if ($Vrednost -is [datetime]) { return $Vrednost.Date }
+
+    if ($Vrednost -is [double] -or $Vrednost -is [single] -or $Vrednost -is [int] -or
+        $Vrednost -is [long] -or $Vrednost -is [decimal]) {
+        try {
+            $broj = [double]$Vrednost
+            if ($broj -lt 1 -or $broj -gt 2958465) { return $null }   # izvan opsega Excel datuma
+            return ([datetime]::FromOADate($broj)).Date
+        } catch { return $null }
+    }
+
+    $tekst = ([string]$Vrednost).Trim()
+    if ($tekst -eq '') { return $null }
+    $tekst = $tekst.TrimEnd('.').Trim()
+
+    $formati = @('d.M.yyyy', 'dd.MM.yyyy', 'd.M.yy', 'dd.MM.yy', 'yyyy-MM-dd',
+                 'd/M/yyyy', 'dd/MM/yyyy', 'd-M-yyyy', 'dd-MM-yyyy')
+    $kultura = [Globalization.CultureInfo]::InvariantCulture
+    $datum = [datetime]::MinValue
+    foreach ($f in $formati) {
+        if ([datetime]::TryParseExact($tekst, $f, $kultura, [Globalization.DateTimeStyles]::None, [ref]$datum)) {
+            return $datum.Date
+        }
+    }
+    if ([datetime]::TryParse($tekst, [ref]$datum)) { return $datum.Date }
+    return $null
+}
+
+function Napravi-Kljuc {
+    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Dokument)
+    return (($Dokument -replace '\s+', ' ').Trim()).ToLowerInvariant()
+}
+
+function Zameni-Oznake {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Sablon,
+        [Parameter(Mandatory = $true)]$Stavka
+    )
+    $t = $Sablon
+    $t = $t.Replace('{Dokument}',   [string]$Stavka.Dokument)
+    $t = $t.Replace('{Rok}',        [string]$Stavka.RokTekst)
+    $t = $t.Replace('{DanaDoRoka}', [string]$Stavka.DanaDoRoka)
+    $t = $t.Replace('{Napomena}',   [string]$Stavka.Napomena)
+    $t = $t.Replace('{Danas}',      (Get-Date -Format 'dd.MM.yyyy'))
+    return $t
+}
+
+# ---------------------------------------------------------------------------
+#  Citanje Excela (preko Excel COM, read-only)
+# ---------------------------------------------------------------------------
+
+function Procitaj-Rokove {
+    param(
+        [Parameter(Mandatory = $true)][string]$Putanja,
+        [string]$ImeListe = '',
+        [int]$RedSaZaglavljem = 1,
+        [string]$KolonaDokument = 'Dokument',
+        [string]$KolonaRok = 'Rok',
+        [string]$KolonaNapomena = 'Napomena'
+    )
+
+    if (-not (Test-Path -LiteralPath $Putanja)) {
+        throw "Excel fajl nije pronađen ili nema pristupa: $Putanja"
+    }
+
+    $excel = $null; $wb = $null; $ws = $null; $ur = $null
+    try {
+        try {
+            $excel = New-Object -ComObject Excel.Application
+        } catch {
+            throw "Ne mogu da pokrenem Excel preko COM-a. Da li je Excel instaliran? ($($_.Exception.Message))"
+        }
+        $excel.Visible = $false
+        $excel.DisplayAlerts = $false
+        $excel.AskToUpdateLinks = $false
+        try { $excel.AutomationSecurity = 3 } catch { }   # makroi u tudjem fajlu ostaju isključeni
+
+        # Open(Filename, UpdateLinks = 0, ReadOnly = $true)
+        $wb = $excel.Workbooks.Open($Putanja, 0, $true)
+
+        if ($ImeListe) {
+            foreach ($list in $wb.Worksheets) {
+                if ($list.Name -eq $ImeListe) { $ws = $list; break }
+            }
+            if ($null -eq $ws) {
+                $imena = @()
+                foreach ($list in $wb.Worksheets) { $imena += $list.Name }
+                throw "List '$ImeListe' ne postoji. Postojeći listovi: $($imena -join ', ')"
+            }
+        } else {
+            $ws = $wb.Worksheets.Item(1)
+        }
+
+        $ur = $ws.UsedRange
+        $prviRed    = [int]$ur.Row
+        $prvaKolona = [int]$ur.Column
+        $brRedova   = [int]$ur.Rows.Count
+        $brKolona   = [int]$ur.Columns.Count
+        $vrednosti  = $ur.Value2
+
+        if ($null -eq $vrednosti -or $vrednosti -isnot [array]) {
+            throw "Tabela '$($ws.Name)' je prazna (ili ima samo jednu ćeliju)."
+        }
+
+        $zagIdx = $RedSaZaglavljem - $prviRed + 1
+        if ($zagIdx -lt 1 -or $zagIdx -gt $brRedova) {
+            throw "Red sa zaglavljem ($RedSaZaglavljem) je izvan popunjenog dela tabele (redovi $prviRed - $($prviRed + $brRedova - 1))."
+        }
+
+        # mapa: naziv kolone (mala slova) -> indeks u nizu
+        $mapa = @{}
+        $naslovi = @()
+        for ($c = 1; $c -le $brKolona; $c++) {
+            $naslov = ([string]$vrednosti[$zagIdx, $c]).Trim()
+            if ($naslov -ne '') {
+                $naslovi += $naslov
+                $klj = $naslov.ToLowerInvariant()
+                if (-not $mapa.ContainsKey($klj)) { $mapa[$klj] = $c }
+            }
+        }
+
+        $kolDokument = $mapa[$KolonaDokument.ToLowerInvariant()]
+        $kolRok      = $mapa[$KolonaRok.ToLowerInvariant()]
+        $kolNapomena = $null
+        if ($KolonaNapomena) { $kolNapomena = $mapa[$KolonaNapomena.ToLowerInvariant()] }
+
+        if ($null -eq $kolDokument) {
+            throw "U zaglavlju nema kolone '$KolonaDokument'. Nađene kolone: $($naslovi -join ' | ')"
+        }
+        if ($null -eq $kolRok) {
+            throw "U zaglavlju nema kolone '$KolonaRok'. Nađene kolone: $($naslovi -join ' | ')"
+        }
+
+        $rezultat = New-Object System.Collections.Generic.List[object]
+        for ($r = $zagIdx + 1; $r -le $brRedova; $r++) {
+            $dokument = ([string]$vrednosti[$r, $kolDokument]).Trim()
+            $rokSirovo = $vrednosti[$r, $kolRok]
+            if ($dokument -eq '' -and $null -eq $rokSirovo) { continue }   # prazan red
+
+            $rok = Pretvori-UDatum $rokSirovo
+            $rokTekst = ([string]$rokSirovo).Trim()
+            if ($rok) { $rokTekst = $rok.ToString('dd.MM.yyyy') }
+
+            $napomena = ''
+            if ($kolNapomena) { $napomena = ([string]$vrednosti[$r, $kolNapomena]).Trim() }
+
+            $rezultat.Add([pscustomobject]@{
+                Red      = $prviRed + $r - 1
+                Dokument = $dokument
+                Rok      = $rok
+                RokTekst = $rokTekst
+                Napomena = $napomena
+            })
+        }
+
+        Zapisi "Pročitano iz '$([IO.Path]::GetFileName($Putanja))', list '$($ws.Name)': $($rezultat.Count) redova."
+        return ,$rezultat.ToArray()   # zapeta cuva niz i kad ima 0 ili 1 red
+    }
+    finally {
+        if ($wb) { try { $wb.Close($false) } catch { } }
+        if ($excel) { try { $excel.Quit() } catch { } }
+        foreach ($o in @($ur, $ws, $wb, $excel)) {
+            if ($o) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch { } }
+        }
+        $ur = $null; $ws = $null; $wb = $null; $excel = $null
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    }
+}
+
+# ---------------------------------------------------------------------------
+#  Stanje (pamti sta je vec poslato i koji su rokovi bili)
+# ---------------------------------------------------------------------------
+
+function Ucitaj-Stanje {
+    param([Parameter(Mandatory = $true)][string]$Putanja)
+
+    $stanje = @{}
+    if (-not (Test-Path -LiteralPath $Putanja)) { return $stanje }
+    try {
+        $tekst = Procitaj-TekstFajla -Putanja $Putanja
+        if ($tekst.Trim() -eq '') { return $stanje }
+        $obj = $tekst | ConvertFrom-Json
+        if ($obj.Stavke) {
+            foreach ($p in $obj.Stavke.PSObject.Properties) { $stanje[$p.Name] = $p.Value }
+        }
+    } catch {
+        Zapisi "Fajl stanja se ne može pročitati ($Putanja): $($_.Exception.Message). Krećem od praznog stanja." 'UPOZORENJE'
+        return @{}
+    }
+    return $stanje
+}
+
+function Sacuvaj-Stanje {
+    param(
+        [Parameter(Mandatory = $true)][string]$Putanja,
+        [Parameter(Mandatory = $true)][hashtable]$Stanje
+    )
+    $izlaz = [ordered]@{
+        AzuriranoU = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+        Stavke     = $Stanje
+    }
+    $json = $izlaz | ConvertTo-Json -Depth 6
+    Set-Content -LiteralPath $Putanja -Value $json -Encoding UTF8
+}
+
+# ---------------------------------------------------------------------------
+#  Srce logike: uporedi tabelu sa stanjem i odluci sta se salje
+# ---------------------------------------------------------------------------
+
+function Uporedi-IOdluci {
+    param(
+        [AllowNull()]$Rokovi = @(),
+        [Parameter(Mandatory = $true)][hashtable]$Stanje,
+        [datetime]$Danas = (Get-Date).Date,
+        [int]$DanaPreRoka = 3,
+        [bool]$SaljiIZaProsleRokove = $true
+    )
+
+    $promene    = New-Object System.Collections.Generic.List[string]
+    $zaSlanje   = New-Object System.Collections.Generic.List[object]
+    $novoStanje = @{}
+    $brojaci    = @{}
+
+    foreach ($red in @($Rokovi)) {
+        if ($null -eq $red) { continue }
+        if ([string]::IsNullOrWhiteSpace($red.Dokument)) {
+            $promene.Add("Red $($red.Red): nema imena dokumenta - preskačem.")
+            continue
+        }
+
+        $kljuc = Napravi-Kljuc $red.Dokument
+        if ($brojaci.ContainsKey($kljuc)) {
+            $brojaci[$kljuc] = $brojaci[$kljuc] + 1
+            $kljuc = '{0}#{1}' -f $kljuc, $brojaci[$kljuc]
+            $promene.Add("Red $($red.Red): dokument '$($red.Dokument)' se ponavlja u tabeli - vodi se posebno.")
+        } else {
+            $brojaci[$kljuc] = 1
+        }
+
+        if ($null -eq $red.Rok) {
+            $promene.Add("Red $($red.Red): '$($red.Dokument)' - datum roka nije prepoznat ('$($red.RokTekst)') - preskačem.")
+            continue
+        }
+
+        $rokKljuc = $red.Rok.ToString('yyyy-MM-dd')
+        $staro = $null
+        if ($Stanje.ContainsKey($kljuc)) { $staro = $Stanje[$kljuc] }
+
+        $poslatoZaRok = $null
+        $poslatoU     = $null
+        if ($staro) {
+            if ($staro.PoslatoZaRok) { $poslatoZaRok = [string]$staro.PoslatoZaRok }
+            if ($staro.PoslatoU)     { $poslatoU     = [string]$staro.PoslatoU }
+        }
+
+        if ($null -eq $staro) {
+            $promene.Add("NOVO: '$($red.Dokument)', rok $($red.Rok.ToString('dd.MM.yyyy'))")
+        } elseif ([string]$staro.Rok -ne $rokKljuc) {
+            $promene.Add("PROMENA ROKA: '$($red.Dokument)': $([string]$staro.Rok) -> $rokKljuc (podsetnik se ponovo aktivira)")
+            $poslatoZaRok = $null
+            $poslatoU     = $null
+        }
+
+        $danaDoRoka = ($red.Rok - $Danas).Days
+        $trebaPoslati = $false
+        if ($poslatoZaRok -ne $rokKljuc) {
+            if ($danaDoRoka -ge 0 -and $danaDoRoka -le $DanaPreRoka) { $trebaPoslati = $true }
+            elseif ($danaDoRoka -lt 0 -and $SaljiIZaProsleRokove)    { $trebaPoslati = $true }
+        }
+
+        $novoStanje[$kljuc] = [ordered]@{
+            Dokument     = $red.Dokument
+            Rok          = $rokKljuc
+            PoslatoZaRok = $poslatoZaRok
+            PoslatoU     = $poslatoU
+        }
+
+        if ($trebaPoslati) {
+            $zaSlanje.Add([pscustomobject]@{
+                Kljuc       = $kljuc
+                Red         = $red.Red
+                Dokument    = $red.Dokument
+                Rok         = $red.Rok
+                RokKljuc    = $rokKljuc
+                RokTekst    = $red.Rok.ToString('dd.MM.yyyy')
+                DanaDoRoka  = $danaDoRoka
+                Napomena    = $red.Napomena
+                Kasni       = ($danaDoRoka -lt 0)
+            })
+        }
+    }
+
+    foreach ($k in $Stanje.Keys) {
+        if (-not $novoStanje.ContainsKey($k)) {
+            $promene.Add("UKLONJENO iz tabele: '$([string]$Stanje[$k].Dokument)'")
+        }
+    }
+
+    return [pscustomobject]@{
+        Promene    = $promene
+        ZaSlanje   = $zaSlanje
+        NovoStanje = $novoStanje
+    }
+}
+
+# ---------------------------------------------------------------------------
+#  Outlook
+# ---------------------------------------------------------------------------
+
+function Dobavi-Outlook {
+    $ol = $null
+    try { $ol = [Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application') } catch { $ol = $null }
+    if ($null -eq $ol) {
+        Zapisi "Outlook nije pokrenut - pokrećem ga preko COM-a (mail ostaje u Outbox-u dok se Outlook ne otvori)." 'UPOZORENJE'
+        $ol = New-Object -ComObject Outlook.Application
+    }
+    return $ol
+}
+
+function Napravi-Mail {
+    param(
+        [Parameter(Mandatory = $true)]$Outlook,
+        [Parameter(Mandatory = $true)][string]$Kome,
+        [AllowEmptyString()][string]$Kopija = '',
+        [Parameter(Mandatory = $true)][string]$Naslov,
+        [Parameter(Mandatory = $true)][string]$TeloHtml,
+        [ValidateSet('Posalji', 'Nacrt', 'Prikazi')][string]$Rezim = 'Nacrt'
+    )
+
+    $mail = $Outlook.CreateItem(0)      # 0 = olMailItem
+    $mail.To = $Kome
+    if ($Kopija) { $mail.CC = $Kopija }
+    $mail.Subject = $Naslov
+    $mail.HTMLBody = $TeloHtml
+
+    switch ($Rezim) {
+        'Posalji' { $mail.Send();         return 'poslato' }
+        'Prikazi' { $mail.Display($false); return 'otvoreno u Outlooku' }
+        default   { $mail.Save();         return 'sačuvano kao nacrt' }
+    }
+}
+
+# ---------------------------------------------------------------------------
+#  Glavni tok
+# ---------------------------------------------------------------------------
+
+if ($SamoUcitajFunkcije) { return }
+
+$osnovniFolder = $PSScriptRoot
+if (-not $osnovniFolder) { $osnovniFolder = (Get-Location).Path }
+if (-not $Konfiguracija) { $Konfiguracija = Join-Path $osnovniFolder 'podsetnik.config.json' }
+
+$izlazniKod = 0
+try {
+    if (-not (Test-Path -LiteralPath $Konfiguracija)) {
+        throw "Nema konfiguracionog fajla: $Konfiguracija"
+    }
+    $konf = Procitaj-TekstFajla -Putanja $Konfiguracija | ConvertFrom-Json
+
+    # --- podrazumevane vrednosti ---
+    $danaPreRoka = 3
+    if ($null -ne $konf.DanaPreRoka) { $danaPreRoka = [int]$konf.DanaPreRoka }
+    $redZaglavlja = 1
+    if ($null -ne $konf.RedSaZaglavljem) { $redZaglavlja = [int]$konf.RedSaZaglavljem }
+    $saljiIZaProsle = $true
+    if ($null -ne $konf.SaljiIZaProsleRokove) { $saljiIZaProsle = [bool]$konf.SaljiIZaProsleRokove }
+    $samoRadnimDanima = $true
+    if ($null -ne $konf.SamoRadnimDanima) { $samoRadnimDanima = [bool]$konf.SamoRadnimDanima }
+    $rezim = 'Nacrt'
+    if ($konf.Rezim) { $rezim = [string]$konf.Rezim }
+    if ($rezim -notin @('Posalji', 'Nacrt', 'Prikazi')) {
+        throw "Nepoznat 'Rezim' u konfiguraciji: '$rezim'. Dozvoljeno: Posalji, Nacrt, Prikazi."
+    }
+
+    $folderStanja = [string]$konf.FolderZaStanje
+    if (-not $folderStanja) { $folderStanja = Join-Path $osnovniFolder 'stanje' }
+    if (-not (Test-Path -LiteralPath $folderStanja)) {
+        New-Item -ItemType Directory -Path $folderStanja -Force | Out-Null
+    }
+    $script:LogFajl = Join-Path $folderStanja ('log-{0}.txt' -f (Get-Date -Format 'yyyy-MM'))
+    $fajlStanja = Join-Path $folderStanja 'stanje.json'
+
+    Zapisi ('=' * 70)
+    Zapisi "Pokretanje. Režim: $rezim. Pregled: $([bool]$Pregled). Dana pre roka: $danaPreRoka."
+
+    if (-not $konf.ExcelPutanja) { throw "U konfiguraciji nije popunjeno 'ExcelPutanja'." }
+    if (-not $konf.Primaoci -and $rezim -eq 'Posalji') { throw "U konfiguraciji nije popunjeno 'Primaoci'." }
+
+    # --- 1. citanje tabele ---
+    $kolDokument = 'Dokument';  if ($konf.KolonaDokument) { $kolDokument = [string]$konf.KolonaDokument }
+    $kolRok      = 'Rok';       if ($konf.KolonaRok)      { $kolRok      = [string]$konf.KolonaRok }
+    $kolNapomena = 'Napomena';  if ($konf.KolonaNapomena) { $kolNapomena = [string]$konf.KolonaNapomena }
+
+    $rokovi = Procitaj-Rokove -Putanja ([string]$konf.ExcelPutanja) `
+                              -ImeListe ([string]$konf.ImeListe) `
+                              -RedSaZaglavljem $redZaglavlja `
+                              -KolonaDokument $kolDokument `
+                              -KolonaRok $kolRok `
+                              -KolonaNapomena $kolNapomena
+
+    # --- 2. uporedjivanje sa stanjem ---
+    $stanje = Ucitaj-Stanje -Putanja $fajlStanja
+    $odluka = Uporedi-IOdluci -Rokovi $rokovi -Stanje $stanje `
+                              -DanaPreRoka $danaPreRoka `
+                              -SaljiIZaProsleRokove $saljiIZaProsle
+
+    if ($odluka.Promene.Count -eq 0) {
+        Zapisi "Nema promena u tabeli u odnosu na prošlo pokretanje."
+    } else {
+        foreach ($p in $odluka.Promene) { Zapisi $p 'PROMENA' }
+    }
+
+    # --- 3. slanje ---
+    $danas = (Get-Date).Date
+    $jeVikend = ($danas.DayOfWeek -eq [DayOfWeek]::Saturday -or $danas.DayOfWeek -eq [DayOfWeek]::Sunday)
+
+    if ($odluka.ZaSlanje.Count -eq 0) {
+        Zapisi "Nema dokumenata za podsetnik danas."
+    }
+    elseif ($Pregled) {
+        Zapisi "PREGLED - ovo bi bilo poslato (ništa se ne šalje i stanje se ne menja):" 'MAIL'
+        foreach ($s in $odluka.ZaSlanje) {
+            $dodatak = ''
+            if ($s.Kasni) { $dodatak = ' (ROK JE PROŠAO)' }
+            Zapisi ("  - {0} | rok {1} | za {2} dana{3}" -f $s.Dokument, $s.RokTekst, $s.DanaDoRoka, $dodatak) 'MAIL'
+        }
+    }
+    elseif ($samoRadnimDanima -and $jeVikend) {
+        Zapisi "Vikend je - mailovi se ne šalju, stanje je ažurirano. Čeka $($odluka.ZaSlanje.Count) podsetnik(a) za prvi radni dan." 'UPOZORENJE'
+        Sacuvaj-Stanje -Putanja $fajlStanja -Stanje $odluka.NovoStanje
+        Zapisi "Završeno."
+        exit 0
+    }
+    else {
+        $outlook = Dobavi-Outlook
+        $sada = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+
+        foreach ($s in $odluka.ZaSlanje) {
+            try {
+                $naslov = Zameni-Oznake -Sablon ([string]$konf.Naslov) -Stavka $s
+                $telo   = Zameni-Oznake -Sablon ([string]$konf.TeloHtml) -Stavka $s
+                if ($s.Kasni -and $konf.NaslovZaProsliRok) {
+                    $naslov = Zameni-Oznake -Sablon ([string]$konf.NaslovZaProsliRok) -Stavka $s
+                }
+
+                $ishod = Napravi-Mail -Outlook $outlook `
+                                      -Kome ([string]$konf.Primaoci) `
+                                      -Kopija ([string]$konf.Kopija) `
+                                      -Naslov $naslov `
+                                      -TeloHtml $telo `
+                                      -Rezim $rezim
+
+                Zapisi "$ishod - '$($s.Dokument)' (rok $($s.RokTekst), za $($s.DanaDoRoka) dana) -> $($konf.Primaoci)" 'MAIL'
+
+                if ($rezim -eq 'Posalji') {
+                    $odluka.NovoStanje[$s.Kljuc]['PoslatoZaRok'] = $s.RokKljuc
+                    $odluka.NovoStanje[$s.Kljuc]['PoslatoU'] = $sada
+                }
+            } catch {
+                Zapisi "Mail za '$($s.Dokument)' nije prošao: $($_.Exception.Message)" 'GRESKA'
+                $izlazniKod = 1
+            }
+        }
+
+        if ($rezim -ne 'Posalji') {
+            Zapisi "Režim je '$rezim' - mailovi nisu poslati, pa podsetnici ostaju aktivni i za sledeće pokretanje." 'UPOZORENJE'
+        }
+
+        foreach ($o in @($outlook)) {
+            if ($o) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch { } }
+        }
+    }
+
+    # --- 4. upis stanja ---
+    if (-not $Pregled) {
+        Sacuvaj-Stanje -Putanja $fajlStanja -Stanje $odluka.NovoStanje
+    }
+
+    Zapisi "Završeno."
+}
+catch {
+    Zapisi "GREŠKA: $($_.Exception.Message)" 'GRESKA'
+    if ($_.ScriptStackTrace) { Zapisi $_.ScriptStackTrace 'GRESKA' }
+    $izlazniKod = 1
+}
+
+exit $izlazniKod

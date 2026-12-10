@@ -1,0 +1,25 @@
+{
+  "_opis": "Podesavanja za PodsetnikRokovi.ps1. Menja se samo ovaj fajl, skripta se ne dira.",
+
+  "ExcelPutanja": "\\\\server\\odeljenje\\Rokovi\\Rokovi.xlsx",
+  "ImeListe": "Rokovi",
+  "RedSaZaglavljem": 1,
+
+  "KolonaDokument": "Dokument",
+  "KolonaRok": "Rok",
+  "KolonaNapomena": "Napomena",
+
+  "DanaPreRoka": 3,
+  "SaljiIZaProsleRokove": true,
+  "SamoRadnimDanima": true,
+
+  "Primaoci": "ime.prezime@nis.eu; drugo.ime@nis.eu",
+  "Kopija": "",
+
+  "Naslov": "Podsetnik: {Dokument} - rok {Rok} (za {DanaDoRoka} dana)",
+  "NaslovZaProsliRok": "PROŠAO ROK: {Dokument} - rok je bio {Rok}",
+  "TeloHtml": "<p>Dobar dan,</p><p>podsećamo da je za dokument <b>{Dokument}</b> rok za dostavu <b>{Rok}</b>.</p><p>{Napomena}</p><p>Srdačan pozdrav</p>",
+
+  "Rezim": "Nacrt",
+  "FolderZaStanje": ""
+}
