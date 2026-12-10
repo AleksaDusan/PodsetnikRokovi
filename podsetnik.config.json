@@ -1,30 +1,22 @@
 {
-  "_opis": "PROBNA konfiguracija za tabelu BUSOTINE.xlsx na desktopu. Pravu tabelu podesiti u podsetnik.config.json po uzoru na podsetnik.config.primer.json.",
-
   "ExcelPutanja": "%DESKTOP%\\БУШОТИНЕ.xlsx",
   "ImeListe": "Sheet1",
   "RedSaZaglavljem": 1,
 
   "KolonaDokument": "БУШОТИНА",
   "KolonaRok": "РАДОВИ ПОЧИЊУ",
-  "KolonaNapomena": "",
-
   "KoloneZaPracenje": ["ПОЉЕ", "РАДОВИ ПОЧИЊУ", "УРП"],
   "KoloneStiklirano": ["УРП"],
-  "StikliranoPrekidaKad": "sve",
 
   "DanaPreRoka": 3,
-  "PomerajRokaDana": 0,
   "SaljiIZaProsleRokove": false,
   "SamoRadnimDanima": true,
-  "_PrvoPokretanjeNeSalje": "Za probu je false, da prvo pokretanje odmah napravi mail. Za pravu tabelu vratiti na true.",
   "PrvoPokretanjeNeSalje": false,
 
   "Primaoci": "ovde.upisi.svoju.adresu@nis.eu",
   "Kopija": "",
 
   "Naslov": "Подсетник: {Dokument} ({ПОЉЕ}) - радови почињу {Rok}",
-  "NaslovZaProsliRok": "ПРОШАО РОК: {Dokument} ({ПОЉЕ}) - радови су почели {Rok}",
   "TeloHtml": "<p>Поштовани,</p><p>Бушотина: <b>{Dokument}</b><br/>Поље: <b>{ПОЉЕ}</b><br/>Радови почињу: <b>{Rok}</b> (за {DanaDoRoka} дана)</p><p>Срдачан поздрав</p>",
 
   "Rezim": "Nacrt",
