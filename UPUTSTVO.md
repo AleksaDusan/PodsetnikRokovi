@@ -26,28 +26,47 @@ otvaranja i bez izmena), uporedi je sa stanjem od prošlog dana i pošalje mail 
 **1. Kopiraj folder na njegov računar**, na primer u `C:\Alati\PodsetnikRokovi`.
 Nemoj ga držati na mrežnom disku — skripta se pokreće lokalno.
 
-**2. Pripremi tabelu.** Ako je tek pravi, uzmi `Rokovi-sablon.xlsx`, preimenuj po želji
-i ostavi na mrežnom disku. Ako tabela već postoji, treba samo da ima jedan red zaglavlja
-sa kolonama za ime dokumenta i za rok — imena kolona se upisuju u konfiguraciju, ne moraju
-biti „Dokument" i „Rok".
+**2. Tabela se ne dira.** Skripta radi nad postojećom tabelom takvom kakva jeste — treba joj
+samo jedan red zaglavlja i kolona sa jedinstvenom oznakom reda (kod tabele bušotina to je
+**БУШОТИНА**). Imena kolona se upisuju u konfiguraciju, ne moraju biti „Dokument" i „Rok", a
+dodatne kolone ne smetaju. `Rokovi-sablon.xlsx` je samo primer za slučaj da se pravi nova tabela.
 
-**3. Popuni `podsetnik.config.json`** (otvoriti u Notepad-u). Ako je folder skinut iz
+**3. Pročitaj tačna imena kolona.** Imena u konfiguraciji moraju se poklapati sa zaglavljem
+slovo u slovo, a kod ćiriličnih naziva je lako promašiti. Zato:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -Kolone
+```
+
+Ispisaće imena iz zaglavlja, pa se prekopiraju u konfiguraciju.
+
+**4. Popuni `podsetnik.config.json`** (otvoriti u Notepad-u). Ako je folder skinut iz
 repozitorijuma, prvo kopiraj `podsetnik.config.primer.json` u `podsetnik.config.json`:
 
 | Polje | Objašnjenje |
 |---|---|
-| `ExcelPutanja` | Puna UNC putanja, npr. `\\\\server\\odeljenje\\Rokovi\\Rokovi.xlsx`. U JSON-u svaki `\` ide duplo. |
+| `ExcelPutanja` | Puna UNC putanja, npr. `\\\\server\\odeljenje\\Busotine.xlsx`. U JSON-u svaki `\` ide duplo. |
 | `ImeListe` | Naziv lista u Excelu. Ostavi `""` za prvi list. |
 | `RedSaZaglavljem` | Broj reda u kom su imena kolona (obično `1`). |
-| `KolonaDokument`, `KolonaRok`, `KolonaNapomena` | Tačna imena kolona iz zaglavlja. Napomena je neobavezna. |
+| `KolonaDokument` | Kolona sa jedinstvenom oznakom reda — po njoj se red prepoznaje i ona ulazi u mail. |
+| `KolonaRok` | Kolona sa datumom od kog se broje dani do podsetnika. |
+| `KolonaNapomena` | Neobavezno; dostupno u šablonu kao `{Napomena}`. |
+| `KoloneZaPracenje` | Spisak kolona čije se promene upisuju u log. Ne šalju mail, samo se beleže. |
 | `DanaPreRoka` | `3` — koliko dana pre roka ide mail. |
-| `SaljiIZaProsleRokove` | `true` — ako rok prođe a mail nije otišao (računar bio ugašen), šalje sa drugim naslovom. |
+| `PomerajRokaDana` | `0` = rok je datum iz kolone. `-15` = rok je 15 dana pre tog datuma. |
+| `SaljiIZaProsleRokove` | `false` — rokovi koji su već prošli se preskaču. `true` šalje i za njih, sa drugim naslovom. |
+| `PrvoPokretanjeNeSalje` | `true` — prvo pokretanje samo upamti zatečeno stanje tabele i ne pošalje nijedan mail. |
 | `SamoRadnimDanima` | `true` — subotom i nedeljom ne šalje, podsetnik čeka ponedeljak. |
 | `Primaoci` | Adrese odvojene `;`. |
-| `Naslov`, `TeloHtml` | Šablon maila. Oznake: `{Dokument}`, `{Rok}`, `{DanaDoRoka}`, `{Napomena}`, `{Danas}`. |
+| `Naslov`, `TeloHtml` | Šablon maila. Oznake: `{Dokument}`, `{Rok}`, `{RokIzTabele}`, `{DanaDoRoka}`, `{Napomena}`, `{Danas}`. |
 | `Rezim` | `Nacrt` dok se testira, `Posalji` kad je sve u redu. (`Prikazi` otvara mail na ekranu.) |
 
-**4. Prvi test — ništa se ne šalje.** Otvori PowerShell u tom folderu i pokreni:
+> **Pazi na prvo pokretanje nad popunjenom tabelom.** Tabela sa stotinak redova čiji su rokovi
+> uglavnom u prošlosti može da ispali gomilu mailova odjednom. Zato su `PrvoPokretanjeNeSalje`
+> i `SaljiIZaProsleRokove: false` tako podešeni — prvo pokretanje samo snimi stanje, a stari
+> rokovi se nikad ne oglašavaju. Prvo pokretanje ipak uradi u režimu `Nacrt`.
+
+**5. Prvi test — ništa se ne šalje.** Otvori PowerShell u tom folderu i pokreni:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -Pregled
@@ -56,7 +75,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -P
 Ispisaće koliko je redova pročitao, koje je promene uočio i koji bi mailovi otišli.
 U režimu `-Pregled` ne šalje ništa i ne upisuje stanje, pa se može pokretati slobodno.
 
-**5. Drugi test — mailovi kao nacrti.** Sa `"Rezim": "Nacrt"` u konfiguraciji pokreni bez `-Pregled`:
+**6. Drugi test — mailovi kao nacrti.** Sa `"Rezim": "Nacrt"` u konfiguraciji pokreni bez `-Pregled`:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1
@@ -66,7 +85,7 @@ Mailovi se pojave u Outlook folderu **Drafts**. Tu se vidi kako izgleda naslov i
 pa se tekst u konfiguraciji doradi. U ovom režimu se ne pamti da je mail poslat, pa se
 nacrti prave i pri sledećem pokretanju (stare nacrte obrisati ručno).
 
-**6. Pravo slanje.** U konfiguraciji postavi `"Rezim": "Posalji"` i registruj zadatak:
+**7. Pravo slanje.** U konfiguraciji postavi `"Rezim": "Posalji"` i registruj zadatak:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Instaliraj-Zadatak.ps1 -Vreme 08:40
@@ -77,17 +96,18 @@ puta kad se uključi. Uklanjanje: isti fajl sa `-Ukloni`.
 
 ## Kako zna šta je već poslato
 
-U `stanje\stanje.json` se za svaki dokument pamti rok i za koji rok je mail poslat.
+U `stanje\stanje.json` se za svaki red pamti rok, za koji rok je mail poslat i vrednosti
+praćenih kolona.
 
 - **Nema promena** — ne radi ništa, samo zapiše u log.
 - **Nov red** — upamti ga; mail ide kad rok dođe na 3 dana.
 - **Rok promenjen** — upamti novi datum i podsetnik se ponovo aktivira (mail ide i ako je za stari rok već bio poslat).
+- **Promena u praćenoj koloni** (npr. РАДОВИ ПОЧИЊУ) — upiše se u log sa starom i novom vrednošću, mail ne ide.
 - **Red izbrisan** — ispada iz stanja, zapisano u log.
 - **Mail već poslat za taj rok** — ne ponavlja se.
 
-Prepoznavanje ide **po imenu dokumenta**, pa imena u tabeli treba da su različita. Ako se isti
-dokument javlja više puta (mesečni izveštaj za novembar i za decembar), stavi period u ime —
-„Mesečni izveštaj 11/2026". Dva reda sa identičnim imenom skripta vodi odvojeno, ali ih razlikuje
+Prepoznavanje ide **po vrednosti iz `KolonaDokument`** (kod tabele bušotina — oznaka bušotine),
+pa te vrednosti treba da su jedinstvene. Dva reda sa istom oznakom skripta vodi odvojeno, ali ih razlikuje
 po redu u tabeli, pa premeštanje redova može izazvati jedan mail viška.
 
 Ako treba da se podsetnici pošalju iznova (na primer posle testiranja), obriši `stanje\stanje.json`.

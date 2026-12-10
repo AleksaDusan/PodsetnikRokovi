@@ -5,9 +5,15 @@ tabelu sa rokovima (sa mrežnog diska, read-only), uporedi je sa stanjem od pro�
 pošalje mail po šablonu kroz Outlook za svaki dokument kome je rok za 3 dana — jednom po roku.
 
 - **Nema promena u tabeli** → ne radi ništa, samo zapiše u log.
+- **Promena u praćenoj koloni** → upiše se u log sa starom i novom vrednošću, mail ne ide.
 - **Rok promenjen** → upamti novi datum i podsetnik se ponovo aktivira.
 - **Rok za 3 dana** → mail po šablonu iz konfiguracije.
-- **Rok prošao a mail nije otišao** (računar bio ugašen) → šalje sa drugim naslovom.
+- **Prvo pokretanje** → samo snimi zatečeno stanje tabele, bez ijednog maila.
+
+Radi nad postojećom tabelom takvom kakva jeste: imena kolona se upisuju u konfiguraciju,
+dodatne kolone ne smetaju, a sam fajl se otvara read-only i nikad ne menja. Primer
+konfiguracije je podešen za tabelu bušotina (`БУШОТИНА`, `ДОСТАВЉЕНО У ПОКРАЈИНУ`,
+`РАДОВИ ПОЧИЊУ`).
 
 Radi na običnom poslovnom Windows računaru: Windows PowerShell 5.1, instaliran Excel i
 Outlook, **bez admin prava**. Zakazani zadatak se pravi u nalogu prijavljenog korisnika.
@@ -28,13 +34,16 @@ Outlook, **bez admin prava**. Zakazani zadatak se pravi u nalogu prijavljenog ko
 # 1. kopiraj primer konfiguracije i popuni ExcelPutanja i Primaoci
 Copy-Item .\podsetnik.config.primer.json .\podsetnik.config.json
 
-# 2. probno pokretanje - samo ispisuje sta bi poslalo, ne salje nista
+# 2. ispisi tacna imena kolona iz zaglavlja i prekopiraj ih u konfiguraciju
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -Kolone
+
+# 3. probno pokretanje - samo ispisuje sta bi poslalo, ne salje nista
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -Pregled
 
-# 3. mailovi kao nacrti u Outlook Drafts (Rezim = "Nacrt" u konfiguraciji)
+# 4. mailovi kao nacrti u Outlook Drafts (Rezim = "Nacrt" u konfiguraciji)
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1
 
-# 4. kad je tekst maila kako treba: Rezim = "Posalji", pa zakazi dnevno pokretanje
+# 5. kad je tekst maila kako treba: Rezim = "Posalji", pa zakazi dnevno pokretanje
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Instaliraj-Zadatak.ps1 -Vreme 08:40
 ```
 

@@ -17,6 +17,10 @@
 .PARAMETER Pregled
     Samo prikaze sta bi se poslalo. Ne salje mailove i ne menja fajl stanja.
 
+.PARAMETER Kolone
+    Ispise tacna imena kolona iz zaglavlja tabele i izadje. Korisno da se imena
+    prepisu u konfiguraciju bez kucanja (narocito kod cirilicnih naziva).
+
 .PARAMETER SamoUcitajFunkcije
     Sluzi za testiranje - ucita funkcije i izadje bez izvrsavanja.
 
@@ -31,6 +35,7 @@
 param(
     [string]$Konfiguracija,
     [switch]$Pregled,
+    [switch]$Kolone,
     [switch]$SamoUcitajFunkcije
 )
 
@@ -83,8 +88,11 @@ function Pretvori-UDatum {
     if ($tekst -eq '') { return $null }
     $tekst = $tekst.TrimEnd('.').Trim()
 
+    # Napomena: ako su celije pravi datumi (a jesu kad Excel racuna sa njima), ovde stize
+    # serijski broj i formati nisu u igri. Tekstualni datumi se probaju ovim redom.
     $formati = @('d.M.yyyy', 'dd.MM.yyyy', 'd.M.yy', 'dd.MM.yy', 'yyyy-MM-dd',
-                 'd/M/yyyy', 'dd/MM/yyyy', 'd-M-yyyy', 'dd-MM-yyyy')
+                 'M/d/yyyy', 'MM/dd/yyyy', 'd/M/yyyy', 'dd/MM/yyyy',
+                 'd-M-yyyy', 'dd-MM-yyyy')
     $kultura = [Globalization.CultureInfo]::InvariantCulture
     $datum = [datetime]::MinValue
     foreach ($f in $formati) {
@@ -107,8 +115,9 @@ function Zameni-Oznake {
         [Parameter(Mandatory = $true)]$Stavka
     )
     $t = $Sablon
-    $t = $t.Replace('{Dokument}',   [string]$Stavka.Dokument)
-    $t = $t.Replace('{Rok}',        [string]$Stavka.RokTekst)
+    $t = $t.Replace('{Dokument}',     [string]$Stavka.Dokument)
+    $t = $t.Replace('{RokIzTabele}',  [string]$Stavka.RokIzTabeleTekst)
+    $t = $t.Replace('{Rok}',          [string]$Stavka.RokTekst)
     $t = $t.Replace('{DanaDoRoka}', [string]$Stavka.DanaDoRoka)
     $t = $t.Replace('{Napomena}',   [string]$Stavka.Napomena)
     $t = $t.Replace('{Danas}',      (Get-Date -Format 'dd.MM.yyyy'))
@@ -126,7 +135,9 @@ function Procitaj-Rokove {
         [int]$RedSaZaglavljem = 1,
         [string]$KolonaDokument = 'Dokument',
         [string]$KolonaRok = 'Rok',
-        [string]$KolonaNapomena = 'Napomena'
+        [string]$KolonaNapomena = 'Napomena',
+        [string[]]$KoloneZaPracenje = @(),
+        [switch]$SamoZaglavlje
     )
 
     if (-not (Test-Path -LiteralPath $Putanja)) {
@@ -189,10 +200,29 @@ function Procitaj-Rokove {
             }
         }
 
+        if ($SamoZaglavlje) {
+            Zapisi "Kolone u listu '$($ws.Name)', red $RedSaZaglavljem (prepiši ih tačno u konfiguraciju):"
+            foreach ($n in $naslovi) { Zapisi "    $n" }
+            return ,@()
+        }
+
         $kolDokument = $mapa[$KolonaDokument.ToLowerInvariant()]
         $kolRok      = $mapa[$KolonaRok.ToLowerInvariant()]
         $kolNapomena = $null
         if ($KolonaNapomena) { $kolNapomena = $mapa[$KolonaNapomena.ToLowerInvariant()] }
+
+        # kolone koje se prate zbog evidencije promena
+        $indeksiPracenih = [ordered]@{}
+        foreach ($imeKol in $KoloneZaPracenje) {
+            $ime = ([string]$imeKol).Trim()
+            if ($ime -eq '') { continue }
+            $idx = $mapa[$ime.ToLowerInvariant()]
+            if ($null -eq $idx) {
+                Zapisi "Kolona za praćenje '$ime' ne postoji u zaglavlju - preskačem je." 'UPOZORENJE'
+            } else {
+                $indeksiPracenih[$ime] = $idx
+            }
+        }
 
         if ($null -eq $kolDokument) {
             throw "U zaglavlju nema kolone '$KolonaDokument'. Nađene kolone: $($naslovi -join ' | ')"
@@ -214,12 +244,22 @@ function Procitaj-Rokove {
             $napomena = ''
             if ($kolNapomena) { $napomena = ([string]$vrednosti[$r, $kolNapomena]).Trim() }
 
+            # vrednosti pracenih kolona, svedene na tekst radi poredjenja
+            $pracene = [ordered]@{}
+            foreach ($imeKol in @($indeksiPracenih.Keys)) {
+                $sirovo = $vrednosti[$r, $indeksiPracenih[$imeKol]]
+                $datum = Pretvori-UDatum $sirovo
+                if ($datum) { $pracene[$imeKol] = $datum.ToString('dd.MM.yyyy') }
+                else        { $pracene[$imeKol] = ([string]$sirovo).Trim() }
+            }
+
             $rezultat.Add([pscustomobject]@{
                 Red      = $prviRed + $r - 1
                 Dokument = $dokument
                 Rok      = $rok
                 RokTekst = $rokTekst
                 Napomena = $napomena
+                Pracene  = $pracene
             })
         }
 
@@ -283,7 +323,9 @@ function Uporedi-IOdluci {
         [Parameter(Mandatory = $true)][hashtable]$Stanje,
         [datetime]$Danas = (Get-Date).Date,
         [int]$DanaPreRoka = 3,
-        [bool]$SaljiIZaProsleRokove = $true
+        [bool]$SaljiIZaProsleRokove = $true,
+        [int]$PomerajRokaDana = 0,
+        [bool]$NeSalji = $false
     )
 
     $promene    = New-Object System.Collections.Generic.List[string]
@@ -312,7 +354,12 @@ function Uporedi-IOdluci {
             continue
         }
 
-        $rokKljuc = $red.Rok.ToString('yyyy-MM-dd')
+        # rok iz tabele je ono sto se poredi; stvarni rok moze biti pomeren (npr. zakonski rok
+        # je N dana pre datuma iz tabele -> PomerajRokaDana = -N)
+        $rokIzTabele  = $red.Rok
+        $rokStvarni   = $rokIzTabele.AddDays($PomerajRokaDana)
+        $rokKljuc     = $rokIzTabele.ToString('yyyy-MM-dd')
+
         $staro = $null
         if ($Stanje.ContainsKey($kljuc)) { $staro = $Stanje[$kljuc] }
 
@@ -324,16 +371,29 @@ function Uporedi-IOdluci {
         }
 
         if ($null -eq $staro) {
-            $promene.Add("NOVO: '$($red.Dokument)', rok $($red.Rok.ToString('dd.MM.yyyy'))")
+            $promene.Add("NOVO: '$($red.Dokument)', rok $($rokIzTabele.ToString('dd.MM.yyyy'))")
         } elseif ([string]$staro.Rok -ne $rokKljuc) {
             $promene.Add("PROMENA ROKA: '$($red.Dokument)': $([string]$staro.Rok) -> $rokKljuc (podsetnik se ponovo aktivira)")
             $poslatoZaRok = $null
             $poslatoU     = $null
         }
 
-        $danaDoRoka = ($red.Rok - $Danas).Days
+        # promene u ostalim pracenim kolonama - samo se beleze, ne pokrecu mail
+        if ($staro -and $staro.Pracene -and $red.Pracene) {
+            foreach ($imeKol in @($red.Pracene.Keys)) {
+                $novaVrednost = [string]$red.Pracene[$imeKol]
+                $staraVrednost = ''
+                $svojstvo = $staro.Pracene.PSObject.Properties[$imeKol]
+                if ($svojstvo) { $staraVrednost = [string]$svojstvo.Value }
+                if ($staraVrednost -ne $novaVrednost) {
+                    $promene.Add("PROMENA: '$($red.Dokument)' | ${imeKol}: '$staraVrednost' -> '$novaVrednost'")
+                }
+            }
+        }
+
+        $danaDoRoka = ($rokStvarni - $Danas).Days
         $trebaPoslati = $false
-        if ($poslatoZaRok -ne $rokKljuc) {
+        if (-not $NeSalji -and $poslatoZaRok -ne $rokKljuc) {
             if ($danaDoRoka -ge 0 -and $danaDoRoka -le $DanaPreRoka) { $trebaPoslati = $true }
             elseif ($danaDoRoka -lt 0 -and $SaljiIZaProsleRokove)    { $trebaPoslati = $true }
         }
@@ -343,19 +403,21 @@ function Uporedi-IOdluci {
             Rok          = $rokKljuc
             PoslatoZaRok = $poslatoZaRok
             PoslatoU     = $poslatoU
+            Pracene      = $red.Pracene
         }
 
         if ($trebaPoslati) {
             $zaSlanje.Add([pscustomobject]@{
-                Kljuc       = $kljuc
-                Red         = $red.Red
-                Dokument    = $red.Dokument
-                Rok         = $red.Rok
-                RokKljuc    = $rokKljuc
-                RokTekst    = $red.Rok.ToString('dd.MM.yyyy')
-                DanaDoRoka  = $danaDoRoka
-                Napomena    = $red.Napomena
-                Kasni       = ($danaDoRoka -lt 0)
+                Kljuc            = $kljuc
+                Red              = $red.Red
+                Dokument         = $red.Dokument
+                Rok              = $rokStvarni
+                RokKljuc         = $rokKljuc
+                RokTekst         = $rokStvarni.ToString('dd.MM.yyyy')
+                RokIzTabeleTekst = $rokIzTabele.ToString('dd.MM.yyyy')
+                DanaDoRoka       = $danaDoRoka
+                Napomena         = $red.Napomena
+                Kasni            = ($danaDoRoka -lt 0)
             })
         }
     }
@@ -441,6 +503,12 @@ try {
     if ($rezim -notin @('Posalji', 'Nacrt', 'Prikazi')) {
         throw "Nepoznat 'Rezim' u konfiguraciji: '$rezim'. Dozvoljeno: Posalji, Nacrt, Prikazi."
     }
+    $pomerajRoka = 0
+    if ($null -ne $konf.PomerajRokaDana) { $pomerajRoka = [int]$konf.PomerajRokaDana }
+    $prvoNeSalje = $true
+    if ($null -ne $konf.PrvoPokretanjeNeSalje) { $prvoNeSalje = [bool]$konf.PrvoPokretanjeNeSalje }
+    $koloneZaPracenje = @()
+    if ($konf.KoloneZaPracenje) { $koloneZaPracenje = @($konf.KoloneZaPracenje) }
 
     $folderStanja = [string]$konf.FolderZaStanje
     if (-not $folderStanja) { $folderStanja = Join-Path $osnovniFolder 'stanje' }
@@ -461,21 +529,41 @@ try {
     $kolRok      = 'Rok';       if ($konf.KolonaRok)      { $kolRok      = [string]$konf.KolonaRok }
     $kolNapomena = 'Napomena';  if ($konf.KolonaNapomena) { $kolNapomena = [string]$konf.KolonaNapomena }
 
+    if ($Kolone) {
+        Procitaj-Rokove -Putanja ([string]$konf.ExcelPutanja) `
+                        -ImeListe ([string]$konf.ImeListe) `
+                        -RedSaZaglavljem $redZaglavlja `
+                        -SamoZaglavlje | Out-Null
+        exit 0
+    }
+
     $rokovi = Procitaj-Rokove -Putanja ([string]$konf.ExcelPutanja) `
                               -ImeListe ([string]$konf.ImeListe) `
                               -RedSaZaglavljem $redZaglavlja `
                               -KolonaDokument $kolDokument `
                               -KolonaRok $kolRok `
-                              -KolonaNapomena $kolNapomena
+                              -KolonaNapomena $kolNapomena `
+                              -KoloneZaPracenje $koloneZaPracenje
 
     # --- 2. uporedjivanje sa stanjem ---
+    $prviPut = -not (Test-Path -LiteralPath $fajlStanja)
+    $neSalji = ($prviPut -and $prvoNeSalje)
+
     $stanje = Ucitaj-Stanje -Putanja $fajlStanja
     $odluka = Uporedi-IOdluci -Rokovi $rokovi -Stanje $stanje `
                               -DanaPreRoka $danaPreRoka `
-                              -SaljiIZaProsleRokove $saljiIZaProsle
+                              -SaljiIZaProsleRokove $saljiIZaProsle `
+                              -PomerajRokaDana $pomerajRoka `
+                              -NeSalji $neSalji
+
+    if ($neSalji) {
+        Zapisi "PRVO POKRETANJE: upisujem zatečeno stanje tabele i ne šaljem nijedan mail. Od sledećeg pokretanja se šalju samo podsetnici za rokove koji tek dolaze." 'UPOZORENJE'
+    }
 
     if ($odluka.Promene.Count -eq 0) {
         Zapisi "Nema promena u tabeli u odnosu na prošlo pokretanje."
+    } elseif ($prviPut) {
+        Zapisi "Učitano $($odluka.Promene.Count) redova u početno stanje."
     } else {
         foreach ($p in $odluka.Promene) { Zapisi $p 'PROMENA' }
     }
