@@ -91,11 +91,33 @@ nacrti prave i pri sledećem pokretanju (stare nacrte obrisati ručno).
 **7. Pravo slanje.** U konfiguraciji postavi `"Rezim": "Posalji"` i registruj zadatak:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Instaliraj-Zadatak.ps1 -Vreme 08:40
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Instaliraj-Zadatak.ps1
 ```
 
-Zadatak se pokreće svaki dan u to vreme, a ako je računar tada bio ugašen — prvog sledećeg
-puta kad se uključi. Uklanjanje: isti fajl sa `-Ukloni`.
+Podrazumevano se pokreće **svakog dana u 08:00 i u 14:00**. Druga vremena:
+`-Vremena 07:30,13:00`. Druga konfiguracija: `-Konfiguracija .\podsetnik.config.test.json`.
+Uklanjanje: `-Ukloni`.
+
+## Buđenje računara
+
+Zadatak je registrovan sa opcijom „Wake the computer to run this task", pa budi laptop iz
+**spavanja ili hibernacije**, odradi proveru i vrati se. Za to moraju da se poklope tri stvari:
+
+1. **Zadatak** — podešeno automatski, osim ako se registruje sa `-BezBudjenja`.
+2. **Plan napajanja** — „Allow wake timers" mora biti uključeno, i na mreži i na bateriji.
+   Instalacija to proverava i ispiše stanje. Uključivanje: `.\Instaliraj-Zadatak.ps1 -UkljuciBudjenje`.
+   Ako je plan zaključan politikom firme, traži od IT-a da uključe tu stavku.
+3. **BIOS** — mora da podržava buđenje tajmerom; na poslovnim laptopovima je to po pravilu uključeno.
+
+> **Ugašen računar Windows ne može sam da upali.** Buđenje radi samo iz spavanja i hibernacije —
+> za pravo paljenje postoji jedino BIOS alarm ili Wake-on-LAN, a i jedno i drugo podešava IT.
+> Zato laptop uveče ostavi da spava umesto da ga gasiš. Ako ipak bude ugašen, propušteno
+> pokretanje se nadoknađuje čim ga sledeći put upališ („Run task as soon as possible after a
+> scheduled start is missed"), pa se podsetnik ne gubi — samo kasni.
+
+Pošto zadatak radi samo dok si prijavljen, posle buđenja sesija je i dalje tvoja i Excel i Outlook
+rade normalno, makar ekran bio zaključan. Ako Outlook u tom trenutku nije bio pokrenut, mail čeka
+u Outbox-u dok se ne otvori; zato zadatak ima i dva ponovna pokušaja na po 10 minuta.
 
 ## Brza proba na malom fajlu
 

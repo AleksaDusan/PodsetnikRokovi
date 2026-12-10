@@ -86,8 +86,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -K
 # 3. mail kao nacrt u Outlook Drafts (Rezim = "Nacrt")
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -Konfiguracija .\podsetnik.config.test.json
 
-# 4. kad je tekst maila kako treba: Rezim = "Posalji", pa zakazi dnevno pokretanje
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Instaliraj-Zadatak.ps1 -Vreme 08:40
+# 4. kad je tekst maila kako treba: Rezim = "Posalji", pa zakazi pokretanje u 08:00 i 14:00
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Instaliraj-Zadatak.ps1
 ```
 
 Pre prvog pokretanja popuniti `Primaoci` u konfiguraciji. Putanje razumeju `%DESKTOP%` i ostale
