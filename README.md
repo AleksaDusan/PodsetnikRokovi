@@ -39,7 +39,29 @@ General: „Run only when user is logged on" — bez toga nema pristupa Excelu i
 | `PrvoPokretanjeNeSalje` | `true` = prvo pokretanje samo snimi stanje, bez maila |
 | `Primaoci` | adrese odvojene `;` |
 | `Naslov`, `TeloHtml` | šablon; oznake `{Dokument}`, `{Rok}`, `{DanaDoRoka}`, `{Danas}` i svaka praćena kolona |
-| `Rezim` | `Nacrt` = mail u Drafts, `Posalji` = šalje |
+| `Rezim` | za Outlook: `Nacrt` = mail u Drafts, `Posalji` = šalje |
 | `FolderZaStanje` | gde se prave `stanje.json` i log |
 
 Provera bez slanja: `-Pregled`. Ispis imena kolona iz zaglavlja: `-Kolone`.
+
+## Slanje: Outlook ili SMTP
+
+`Transport` bira kako se mail šalje:
+
+- **`Outlook`** (podrazumevano) — ide kroz Outlook; ako firma koristi Titus, on traži ručni izbor klasifikacije pri svakom slanju, pa `Posalji` praktično radi samo uz čoveka. Za automatiku ovde služi `Nacrt` (mail čeka u Drafts, pošalje se ručno).
+- **`SMTP`** — interni relej za automatske poruke. Ne ide kroz Outlook, pa Titus i ne iskače, i šalje potpuno automatski — i kad je Outlook zatvoren i kad niko nije prijavljen.
+
+Za SMTP se popunjava:
+
+| Ključ | |
+|---|---|
+| `Transport` | `"SMTP"` |
+| `SmtpServer` | ime internog relej servera (dobija se od IT-a / tima za aplikacije) |
+| `SmtpPort` | obično `25`; za autentifikovano slanje često `587` |
+| `SmtpSSL` | `true` ako relej traži TLS |
+| `SmtpOd` | adresa pošiljaoca; prazno = koristi se adresa iz `Primaoci` |
+| `SmtpAutentifikacija` | `anonimno` (relej ne traži prijavu) ili `windows` (šalje pod prijavljenim Windows nalogom) |
+
+Sifra se nigde ne čuva: podržani su samo anonimni relej i Windows autentifikacija prijavljenog
+naloga. Ako relej zahteva korisničko ime i lozinku, to se rešava sa IT-om (anonimni relej za ovu
+adresu ili Windows auth), ne upisivanjem lozinke u fajl.

@@ -19,6 +19,16 @@
   "Naslov": "Подсетник: {Dokument} ({ПОЉЕ}) - радови почињу {Rok}",
   "TeloHtml": "<p>Поштовани,</p><p>Бушотина: <b>{Dokument}</b><br/>Поље: <b>{ПОЉЕ}</b><br/>Радови почињу: <b>{Rok}</b> (за {DanaDoRoka} дана)</p><p>Срдачан поздрав</p>",
 
+  "_Transport": "Outlook = kroz Outlook (Titus trazi klasifikaciju). SMTP = interni relej, bez Outlooka i bez Titusa, salje potpuno automatski.",
+  "Transport": "Outlook",
+  "SmtpServer": "",
+  "SmtpPort": 25,
+  "SmtpSSL": false,
+  "_SmtpOd": "Adresa posiljaoca. Prazno = koristi se adresa iz Primaoci.",
+  "SmtpOd": "",
+  "_SmtpAutentifikacija": "anonimno = relej ne trazi prijavu (najcesce na internoj mrezi). windows = salje pod prijavljenim Windows nalogom, bez cuvanja sifre.",
+  "SmtpAutentifikacija": "anonimno",
+
   "Rezim": "Nacrt",
   "FolderZaStanje": "%DESKTOP%\\PodsetnikRokovi-log"
 }

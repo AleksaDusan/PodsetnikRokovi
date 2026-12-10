@@ -553,6 +553,60 @@ function Napravi-Mail {
 }
 
 # ---------------------------------------------------------------------------
+#  SMTP (interni relej) - ne ide kroz Outlook, pa nema Titus prozora
+# ---------------------------------------------------------------------------
+
+function Posalji-Mail-SMTP {
+    param(
+        [Parameter(Mandatory = $true)][string]$Server,
+        [int]$Port = 25,
+        [bool]$SSL = $false,
+        [Parameter(Mandatory = $true)][string]$Od,
+        [Parameter(Mandatory = $true)][string]$Kome,
+        [AllowEmptyString()][string]$Kopija = '',
+        [Parameter(Mandatory = $true)][string]$Naslov,
+        [Parameter(Mandatory = $true)][string]$TeloHtml,
+        [ValidateSet('anonimno', 'windows')][string]$Autentifikacija = 'anonimno'
+    )
+
+    $poruka = New-Object System.Net.Mail.MailMessage
+    $klijent = $null
+    try {
+        $poruka.From = New-Object System.Net.Mail.MailAddress($Od)
+        foreach ($adr in ($Kome -split '[;,]')) {
+            $a = $adr.Trim(); if ($a) { $poruka.To.Add($a) }
+        }
+        if ($Kopija) {
+            foreach ($adr in ($Kopija -split '[;,]')) {
+                $a = $adr.Trim(); if ($a) { $poruka.CC.Add($a) }
+            }
+        }
+        if ($poruka.To.Count -eq 0) { throw "Nema nijedne ispravne adrese primaoca." }
+
+        $poruka.Subject = $Naslov
+        $poruka.Body = $TeloHtml
+        $poruka.IsBodyHtml = $true
+        $poruka.BodyEncoding = [Text.Encoding]::UTF8
+        $poruka.SubjectEncoding = [Text.Encoding]::UTF8
+
+        $klijent = New-Object System.Net.Mail.SmtpClient($Server, $Port)
+        $klijent.EnableSsl = $SSL
+        if ($Autentifikacija -eq 'windows') {
+            # salje pod prijavljenim Windows nalogom - bez cuvanja sifre
+            $klijent.UseDefaultCredentials = $true
+        } else {
+            $klijent.UseDefaultCredentials = $false
+        }
+        $klijent.Send($poruka)
+        return 'poslato (SMTP)'
+    }
+    finally {
+        if ($klijent) { try { $klijent.Dispose() } catch { } }
+        if ($poruka)  { try { $poruka.Dispose()  } catch { } }
+    }
+}
+
+# ---------------------------------------------------------------------------
 #  Glavni tok
 # ---------------------------------------------------------------------------
 
@@ -597,6 +651,28 @@ try {
         throw "Nepoznat 'StikliranoPrekidaKad': '$stikliranoPrekidaKad'. Dozvoljeno: sve, bilo koja."
     }
 
+    # nacin slanja: Outlook (podrazumevano) ili SMTP (interni relej, bez Outlooka i Titusa)
+    $transport = 'Outlook'
+    if ($konf.Transport) { $transport = [string]$konf.Transport }
+    if ($transport -notin @('Outlook', 'SMTP')) {
+        throw "Nepoznat 'Transport': '$transport'. Dozvoljeno: Outlook, SMTP."
+    }
+    $smtpServer = [string]$konf.SmtpServer
+    $smtpPort = 25
+    if ($null -ne $konf.SmtpPort) { $smtpPort = [int]$konf.SmtpPort }
+    $smtpSSL = $false
+    if ($null -ne $konf.SmtpSSL) { $smtpSSL = [bool]$konf.SmtpSSL }
+    $smtpOd = [string]$konf.SmtpOd
+    if (-not $smtpOd) { $smtpOd = [string]$konf.Primaoci }   # ako nije zadato, salje sa adrese primaoca
+    $smtpAuth = 'anonimno'
+    if ($konf.SmtpAutentifikacija) { $smtpAuth = [string]$konf.SmtpAutentifikacija }
+    if ($smtpAuth -notin @('anonimno', 'windows')) {
+        throw "Nepoznat 'SmtpAutentifikacija': '$smtpAuth'. Dozvoljeno: anonimno, windows."
+    }
+    if ($transport -eq 'SMTP' -and -not $smtpServer) {
+        throw "Transport je 'SMTP', ali 'SmtpServer' nije popunjen. Upiši ime internog relej servera."
+    }
+
     $folderStanja = Razresi-Putanju ([string]$konf.FolderZaStanje)
     if (-not $folderStanja) { $folderStanja = Join-Path $osnovniFolder 'stanje' }
     if (-not (Test-Path -LiteralPath $folderStanja)) {
@@ -606,7 +682,11 @@ try {
     $fajlStanja = Join-Path $folderStanja 'stanje.json'
 
     Zapisi ('=' * 70)
-    Zapisi "Pokretanje. Režim: $rezim. Pregled: $([bool]$Pregled). Dana pre roka: $danaPreRoka."
+    if ($transport -eq 'SMTP') {
+        Zapisi "Pokretanje. Slanje: SMTP relej ($smtpServer`:$smtpPort). Pregled: $([bool]$Pregled). Dana pre roka: $danaPreRoka."
+    } else {
+        Zapisi "Pokretanje. Slanje: Outlook, režim '$rezim'. Pregled: $([bool]$Pregled). Dana pre roka: $danaPreRoka."
+    }
 
     if (-not $konf.ExcelPutanja) { throw "U konfiguraciji nije popunjeno 'ExcelPutanja'." }
     $putanjaExcela = Razresi-Putanju ([string]$konf.ExcelPutanja)
@@ -686,8 +766,12 @@ try {
         exit 0
     }
     else {
-        $outlook = Dobavi-Outlook
         $sada = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        # da li slanje stvarno izlazi iz racunara (pa se belezi u stanje)
+        $stvarnoSalje = ($transport -eq 'SMTP') -or ($rezim -eq 'Posalji')
+
+        $outlook = $null
+        if ($transport -eq 'Outlook') { $outlook = Dobavi-Outlook }
 
         foreach ($s in $odluka.ZaSlanje) {
             try {
@@ -697,16 +781,26 @@ try {
                     $naslov = Zameni-Oznake -Sablon ([string]$konf.NaslovZaProsliRok) -Stavka $s
                 }
 
-                $ishod = Napravi-Mail -Outlook $outlook `
-                                      -Kome ([string]$konf.Primaoci) `
-                                      -Kopija ([string]$konf.Kopija) `
-                                      -Naslov $naslov `
-                                      -TeloHtml $telo `
-                                      -Rezim $rezim
+                if ($transport -eq 'SMTP') {
+                    $ishod = Posalji-Mail-SMTP -Server $smtpServer -Port $smtpPort -SSL $smtpSSL `
+                                               -Od $smtpOd `
+                                               -Kome ([string]$konf.Primaoci) `
+                                               -Kopija ([string]$konf.Kopija) `
+                                               -Naslov $naslov `
+                                               -TeloHtml $telo `
+                                               -Autentifikacija $smtpAuth
+                } else {
+                    $ishod = Napravi-Mail -Outlook $outlook `
+                                          -Kome ([string]$konf.Primaoci) `
+                                          -Kopija ([string]$konf.Kopija) `
+                                          -Naslov $naslov `
+                                          -TeloHtml $telo `
+                                          -Rezim $rezim
+                }
 
                 Zapisi "$ishod - '$($s.Dokument)' (rok $($s.RokTekst), za $($s.DanaDoRoka) dana) -> $($konf.Primaoci)" 'MAIL'
 
-                if ($rezim -eq 'Posalji') {
+                if ($stvarnoSalje) {
                     $odluka.NovoStanje[$s.Kljuc]['PoslatoZaRok'] = $s.RokKljuc
                     $odluka.NovoStanje[$s.Kljuc]['PoslatoU'] = $sada
                 }
@@ -716,12 +810,12 @@ try {
             }
         }
 
-        if ($rezim -ne 'Posalji') {
+        if (-not $stvarnoSalje) {
             Zapisi "Režim je '$rezim' - mailovi nisu poslati, pa podsetnici ostaju aktivni i za sledeće pokretanje." 'UPOZORENJE'
         }
 
-        foreach ($o in @($outlook)) {
-            if ($o) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) } catch { } }
+        if ($outlook) {
+            try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($outlook) } catch { }
         }
     }
 
