@@ -8,6 +8,7 @@ pošalje mail po šablonu kroz Outlook za svaki dokument kome je rok za 3 dana �
 - **Promena u praćenoj koloni** → upiše se u log sa starom i novom vrednošću, mail ne ide.
 - **Rok promenjen** → upamti novi datum i podsetnik se ponovo aktivira.
 - **Rok za 3 dana** → mail po šablonu iz konfiguracije.
+- **Kolone sa kvačicom štiklirane** (`ИЦЕ`, `УРП`) → posao je odrađen, mail ne ide.
 - **Prvo pokretanje** → samo snimi zatečeno stanje tabele, bez ijednog maila.
 
 Radi nad postojećom tabelom takvom kakva jeste: imena kolona se upisuju u konfiguraciju,

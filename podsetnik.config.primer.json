@@ -17,8 +17,15 @@
     "ОБАВЕШТЕЊЕ",
     "ДОСТАВЉЕНО У ПОКРАЈИНУ",
     "РАДОВИ ПОЧИЊУ",
+    "ИЦЕ",
+    "УРП",
     "НАПОМЕНА"
   ],
+
+  "_KoloneStiklirano": "Kolone sa kvacicom. Prazna celija = nije odradjeno = mail ide. Bilo kakva oznaka (prava Excel kvacica, x, DA, 1) = odradjeno = mail ne ide.",
+  "KoloneStiklirano": ["ИЦЕ", "УРП"],
+  "_StikliranoPrekidaKad": "sve = mail staje tek kad su obe stiklirane. bilo koja = staje cim je jedna stiklirana.",
+  "StikliranoPrekidaKad": "sve",
 
   "DanaPreRoka": 3,
   "_PomerajRokaDana": "0 = rok je datum iz kolone. -15 = rok je 15 dana pre tog datuma (ako je rok zakonski vezan za pocetak radova).",

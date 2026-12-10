@@ -52,6 +52,8 @@ repozitorijuma, prvo kopiraj `podsetnik.config.primer.json` u `podsetnik.config.
 | `KolonaRok` | Kolona sa datumom od kog se broje dani do podsetnika. |
 | `KolonaNapomena` | Neobavezno; dostupno u šablonu kao `{Napomena}`. |
 | `KoloneZaPracenje` | Spisak kolona čije se promene upisuju u log. Ne šalju mail, samo se beleže. |
+| `KoloneStiklirano` | Kolone sa kvačicom (`ИЦЕ`, `УРП`). Štiklirano = odrađeno = mail ne ide. |
+| `StikliranoPrekidaKad` | `sve` — mail staje tek kad su sve te kolone štiklirane. `bilo koja` — staje čim je jedna štiklirana. |
 | `DanaPreRoka` | `3` — koliko dana pre roka ide mail. |
 | `PomerajRokaDana` | `0` = rok je datum iz kolone. `-15` = rok je 15 dana pre tog datuma. |
 | `SaljiIZaProsleRokove` | `false` — rokovi koji su već prošli se preskaču. `true` šalje i za njih, sa drugim naslovom. |
@@ -93,6 +95,27 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Instaliraj-Zadatak.ps1
 
 Zadatak se pokreće svaki dan u to vreme, a ako je računar tada bio ugašen — prvog sledećeg
 puta kad se uključi. Uklanjanje: isti fajl sa `-Ukloni`.
+
+## Kolone sa kvačicom
+
+Kolone navedene u `KoloneStiklirano` rade kao prekidač: dok je ćelija prazna, red se smatra
+neodrađenim i podsetnik ide; čim se štiklira, mail za taj red prestaje.
+
+Šta skripta čita kao štiklirano:
+
+- **prazno** (ili `NE`, `0`, `-`, `FALSE`) → nije odrađeno, mail ide;
+- **bilo šta upisano** (prava Excel kvačica koja daje `TRUE`, slovo `x`, `DA`, `1`, `✓`) → odrađeno, mail ne ide.
+
+> **Ako se koristi prava kvačica iz Excela**, mora da bude vezana za ćeliju. Starije kontrole
+> (Developer → Insert → Check Box) same po sebi ne upisuju ništa u ćeliju — treba im desni klik →
+> Format Control → **Cell link** na tu istu ćeliju. Novija Excel kvačica (Insert → Checkbox)
+> već upisuje `TRUE`/`FALSE` i radi odmah. Najsigurnije i najprostije je slovo `x`.
+
+Dodatne kolone između (na primer „колико дана до") skripta ignoriše — čita samo one koje su
+navedene u konfiguraciji.
+
+Ako se ime kolone iz `KoloneStiklirano` ne poklopi sa zaglavljem, u log ide upozorenje i red se
+tretira kao neštikliran — dakle mail ipak ide. Tako greška u imenu ne može tiho da ugasi podsetnike.
 
 ## Kako zna šta je već poslato
 

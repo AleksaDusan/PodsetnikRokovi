@@ -109,6 +109,25 @@ function Napravi-Kljuc {
     return (($Dokument -replace '\s+', ' ').Trim()).ToLowerInvariant()
 }
 
+function Je-Stiklirano {
+    <#
+      Prazna celija znaci "nije stiklirano". Bilo kakva oznaka u njoj znaci "stiklirano",
+      osim izricitih odrecnih vrednosti. Tako radi i prava Excel kvacica (celija dobije
+      TRUE/FALSE) i rucno upisano "x" ili "DA".
+    #>
+    param($Vrednost)
+
+    if ($null -eq $Vrednost) { return $false }
+    if ($Vrednost -is [bool]) { return [bool]$Vrednost }
+
+    $tekst = ([string]$Vrednost).Trim()
+    if ($tekst -eq '') { return $false }
+
+    $odrecno = @('false', '0', '-', 'ne', 'не', 'netacno', 'нетачно', 'no', 'n')
+    if ($odrecno -contains $tekst.ToLowerInvariant()) { return $false }
+    return $true
+}
+
 function Zameni-Oznake {
     param(
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Sablon,
@@ -137,6 +156,7 @@ function Procitaj-Rokove {
         [string]$KolonaRok = 'Rok',
         [string]$KolonaNapomena = 'Napomena',
         [string[]]$KoloneZaPracenje = @(),
+        [string[]]$KoloneStiklirano = @(),
         [switch]$SamoZaglavlje
     )
 
@@ -224,6 +244,19 @@ function Procitaj-Rokove {
             }
         }
 
+        # kolone sa kvacicom: stiklirano = posao je odradjen = ne salje se mail
+        $indeksiStikliranih = [ordered]@{}
+        foreach ($imeKol in $KoloneStiklirano) {
+            $ime = ([string]$imeKol).Trim()
+            if ($ime -eq '') { continue }
+            $idx = $mapa[$ime.ToLowerInvariant()]
+            if ($null -eq $idx) {
+                Zapisi "Kolona sa kvačicom '$ime' ne postoji u zaglavlju. Dok se ne uskladi ime, podsetnici se šalju kao da nije štiklirana." 'UPOZORENJE'
+            } else {
+                $indeksiStikliranih[$ime] = $idx
+            }
+        }
+
         if ($null -eq $kolDokument) {
             throw "U zaglavlju nema kolone '$KolonaDokument'. Nađene kolone: $($naslovi -join ' | ')"
         }
@@ -253,13 +286,19 @@ function Procitaj-Rokove {
                 else        { $pracene[$imeKol] = ([string]$sirovo).Trim() }
             }
 
+            $stiklirano = [ordered]@{}
+            foreach ($imeKol in @($indeksiStikliranih.Keys)) {
+                $stiklirano[$imeKol] = Je-Stiklirano $vrednosti[$r, $indeksiStikliranih[$imeKol]]
+            }
+
             $rezultat.Add([pscustomobject]@{
-                Red      = $prviRed + $r - 1
-                Dokument = $dokument
-                Rok      = $rok
-                RokTekst = $rokTekst
-                Napomena = $napomena
-                Pracene  = $pracene
+                Red        = $prviRed + $r - 1
+                Dokument   = $dokument
+                Rok        = $rok
+                RokTekst   = $rokTekst
+                Napomena   = $napomena
+                Pracene    = $pracene
+                Stiklirano = $stiklirano
             })
         }
 
@@ -325,13 +364,15 @@ function Uporedi-IOdluci {
         [int]$DanaPreRoka = 3,
         [bool]$SaljiIZaProsleRokove = $true,
         [int]$PomerajRokaDana = 0,
-        [bool]$NeSalji = $false
+        [bool]$NeSalji = $false,
+        [ValidateSet('sve', 'bilo koja')][string]$StikliranoPrekidaKad = 'sve'
     )
 
     $promene    = New-Object System.Collections.Generic.List[string]
     $zaSlanje   = New-Object System.Collections.Generic.List[object]
     $novoStanje = @{}
     $brojaci    = @{}
+    $preskoceno = 0
 
     foreach ($red in @($Rokovi)) {
         if ($null -eq $red) { continue }
@@ -391,12 +432,27 @@ function Uporedi-IOdluci {
             }
         }
 
+        # kvacice: stiklirano znaci da je posao odradjen, pa podsetnik ne ide
+        $preskociZbogKvacice = $false
+        if ($red.Stiklirano -and $red.Stiklirano.Count -gt 0) {
+            $vrednostiKvacica = @()
+            foreach ($imeKol in @($red.Stiklirano.Keys)) {
+                $vrednostiKvacica += [bool]$red.Stiklirano[$imeKol]
+            }
+            if ($StikliranoPrekidaKad -eq 'bilo koja') {
+                $preskociZbogKvacice = ($vrednostiKvacica -contains $true)
+            } else {
+                $preskociZbogKvacice = (-not ($vrednostiKvacica -contains $false))
+            }
+        }
+
         $danaDoRoka = ($rokStvarni - $Danas).Days
         $trebaPoslati = $false
-        if (-not $NeSalji -and $poslatoZaRok -ne $rokKljuc) {
+        if (-not $NeSalji -and -not $preskociZbogKvacice -and $poslatoZaRok -ne $rokKljuc) {
             if ($danaDoRoka -ge 0 -and $danaDoRoka -le $DanaPreRoka) { $trebaPoslati = $true }
             elseif ($danaDoRoka -lt 0 -and $SaljiIZaProsleRokove)    { $trebaPoslati = $true }
         }
+        if ($preskociZbogKvacice) { $preskoceno++ }
 
         $novoStanje[$kljuc] = [ordered]@{
             Dokument     = $red.Dokument
@@ -432,6 +488,7 @@ function Uporedi-IOdluci {
         Promene    = $promene
         ZaSlanje   = $zaSlanje
         NovoStanje = $novoStanje
+        Preskoceno = $preskoceno
     }
 }
 
@@ -509,6 +566,13 @@ try {
     if ($null -ne $konf.PrvoPokretanjeNeSalje) { $prvoNeSalje = [bool]$konf.PrvoPokretanjeNeSalje }
     $koloneZaPracenje = @()
     if ($konf.KoloneZaPracenje) { $koloneZaPracenje = @($konf.KoloneZaPracenje) }
+    $koloneStiklirano = @()
+    if ($konf.KoloneStiklirano) { $koloneStiklirano = @($konf.KoloneStiklirano) }
+    $stikliranoPrekidaKad = 'sve'
+    if ($konf.StikliranoPrekidaKad) { $stikliranoPrekidaKad = [string]$konf.StikliranoPrekidaKad }
+    if ($stikliranoPrekidaKad -notin @('sve', 'bilo koja')) {
+        throw "Nepoznat 'StikliranoPrekidaKad': '$stikliranoPrekidaKad'. Dozvoljeno: sve, bilo koja."
+    }
 
     $folderStanja = [string]$konf.FolderZaStanje
     if (-not $folderStanja) { $folderStanja = Join-Path $osnovniFolder 'stanje' }
@@ -543,7 +607,8 @@ try {
                               -KolonaDokument $kolDokument `
                               -KolonaRok $kolRok `
                               -KolonaNapomena $kolNapomena `
-                              -KoloneZaPracenje $koloneZaPracenje
+                              -KoloneZaPracenje $koloneZaPracenje `
+                              -KoloneStiklirano $koloneStiklirano
 
     # --- 2. uporedjivanje sa stanjem ---
     $prviPut = -not (Test-Path -LiteralPath $fajlStanja)
@@ -554,7 +619,14 @@ try {
                               -DanaPreRoka $danaPreRoka `
                               -SaljiIZaProsleRokove $saljiIZaProsle `
                               -PomerajRokaDana $pomerajRoka `
-                              -NeSalji $neSalji
+                              -NeSalji $neSalji `
+                              -StikliranoPrekidaKad $stikliranoPrekidaKad
+
+    if ($odluka.Preskoceno -gt 0) {
+        $kadPrekida = 'obe kolone štiklirane'
+        if ($stikliranoPrekidaKad -eq 'bilo koja') { $kadPrekida = 'bar jedna kolona štiklirana' }
+        Zapisi "Štiklirano, pa podsetnik ne ide: $($odluka.Preskoceno) redova ($kadPrekida)."
+    }
 
     if ($neSalji) {
         Zapisi "PRVO POKRETANJE: upisujem zatečeno stanje tabele i ne šaljem nijedan mail. Od sledećeg pokretanja se šalju samo podsetnici za rokove koji tek dolaze." 'UPOZORENJE'
