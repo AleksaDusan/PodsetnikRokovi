@@ -68,6 +68,20 @@ function Procitaj-TekstFajla {
     return $tekst.TrimStart([char]0xFEFF)   # skloni BOM ako ga ima
 }
 
+function Razresi-Putanju {
+    <#
+      Dozvoljava %DESKTOP% i obicne Windows promenljive (%USERPROFILE%, %OneDrive%...)
+      u putanjama iz konfiguracije. %DESKTOP% daje stvarni Desktop i kad je preusmeren
+      na OneDrive, pa konfiguracija ne mora da zna korisnicko ime.
+    #>
+    param([AllowEmptyString()][string]$Putanja)
+
+    if ([string]::IsNullOrWhiteSpace($Putanja)) { return '' }
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $p = $Putanja.Replace('%DESKTOP%', $desktop).Replace('%desktop%', $desktop)
+    return [Environment]::ExpandEnvironmentVariables($p)
+}
+
 function Pretvori-UDatum {
     <# Prihvata Excel serijski broj, DateTime ili tekst i vraca datum bez vremena (ili $null). #>
     param($Vrednost)
@@ -134,6 +148,14 @@ function Zameni-Oznake {
         [Parameter(Mandatory = $true)]$Stavka
     )
     $t = $Sablon
+
+    # svaka pracena kolona je dostupna kao {ИМЕ КОЛОНЕ}
+    if ($Stavka.Pracene) {
+        foreach ($imeKol in @($Stavka.Pracene.Keys)) {
+            $t = $t.Replace(('{' + $imeKol + '}'), [string]$Stavka.Pracene[$imeKol])
+        }
+    }
+
     $t = $t.Replace('{Dokument}',     [string]$Stavka.Dokument)
     $t = $t.Replace('{RokIzTabele}',  [string]$Stavka.RokIzTabeleTekst)
     $t = $t.Replace('{Rok}',          [string]$Stavka.RokTekst)
@@ -473,6 +495,7 @@ function Uporedi-IOdluci {
                 RokIzTabeleTekst = $rokIzTabele.ToString('dd.MM.yyyy')
                 DanaDoRoka       = $danaDoRoka
                 Napomena         = $red.Napomena
+                Pracene          = $red.Pracene
                 Kasni            = ($danaDoRoka -lt 0)
             })
         }
@@ -574,7 +597,7 @@ try {
         throw "Nepoznat 'StikliranoPrekidaKad': '$stikliranoPrekidaKad'. Dozvoljeno: sve, bilo koja."
     }
 
-    $folderStanja = [string]$konf.FolderZaStanje
+    $folderStanja = Razresi-Putanju ([string]$konf.FolderZaStanje)
     if (-not $folderStanja) { $folderStanja = Join-Path $osnovniFolder 'stanje' }
     if (-not (Test-Path -LiteralPath $folderStanja)) {
         New-Item -ItemType Directory -Path $folderStanja -Force | Out-Null
@@ -586,6 +609,7 @@ try {
     Zapisi "Pokretanje. Režim: $rezim. Pregled: $([bool]$Pregled). Dana pre roka: $danaPreRoka."
 
     if (-not $konf.ExcelPutanja) { throw "U konfiguraciji nije popunjeno 'ExcelPutanja'." }
+    $putanjaExcela = Razresi-Putanju ([string]$konf.ExcelPutanja)
     if (-not $konf.Primaoci -and $rezim -eq 'Posalji') { throw "U konfiguraciji nije popunjeno 'Primaoci'." }
 
     # --- 1. citanje tabele ---
@@ -594,14 +618,14 @@ try {
     $kolNapomena = 'Napomena';  if ($konf.KolonaNapomena) { $kolNapomena = [string]$konf.KolonaNapomena }
 
     if ($Kolone) {
-        Procitaj-Rokove -Putanja ([string]$konf.ExcelPutanja) `
+        Procitaj-Rokove -Putanja $putanjaExcela `
                         -ImeListe ([string]$konf.ImeListe) `
                         -RedSaZaglavljem $redZaglavlja `
                         -SamoZaglavlje | Out-Null
         exit 0
     }
 
-    $rokovi = Procitaj-Rokove -Putanja ([string]$konf.ExcelPutanja) `
+    $rokovi = Procitaj-Rokove -Putanja $putanjaExcela `
                               -ImeListe ([string]$konf.ImeListe) `
                               -RedSaZaglavljem $redZaglavlja `
                               -KolonaDokument $kolDokument `

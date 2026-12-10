@@ -25,6 +25,7 @@ Outlook, **bez admin prava**. Zakazani zadatak se pravi u nalogu prijavljenog ko
 |---|---|
 | `PodsetnikRokovi.ps1` | Glavna skripta. |
 | `podsetnik.config.primer.json` | Primer konfiguracije — kopirati u `podsetnik.config.json` i popuniti. |
+| `podsetnik.config.test.json` | Probna konfiguracija za malu tabelu `БУШОТИНЕ.xlsx` na desktopu. |
 | `Instaliraj-Zadatak.ps1` | Registruje dnevni zadatak u Task Scheduler-u. |
 | `Rokovi-sablon.xlsx` | Šablon tabele sa ispravnim kolonama. |
 | `UPUTSTVO.md` | Podešavanje korak po korak, testiranje i rešavanje problema. |

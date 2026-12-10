@@ -45,7 +45,7 @@ repozitorijuma, prvo kopiraj `podsetnik.config.primer.json` u `podsetnik.config.
 
 | Polje | Objašnjenje |
 |---|---|
-| `ExcelPutanja` | Puna UNC putanja, npr. `\\\\server\\odeljenje\\Busotine.xlsx`. U JSON-u svaki `\` ide duplo. |
+| `ExcelPutanja` | Puna UNC putanja, npr. `\\\\server\\odeljenje\\Busotine.xlsx`. U JSON-u svaki `\` ide duplo. Radi i `%DESKTOP%\\Busotine.xlsx` ili bilo koja `%PROMENLJIVA%`. |
 | `ImeListe` | Naziv lista u Excelu. Ostavi `""` za prvi list. |
 | `RedSaZaglavljem` | Broj reda u kom su imena kolona (obično `1`). |
 | `KolonaDokument` | Kolona sa jedinstvenom oznakom reda — po njoj se red prepoznaje i ona ulazi u mail. |
@@ -60,7 +60,8 @@ repozitorijuma, prvo kopiraj `podsetnik.config.primer.json` u `podsetnik.config.
 | `PrvoPokretanjeNeSalje` | `true` — prvo pokretanje samo upamti zatečeno stanje tabele i ne pošalje nijedan mail. |
 | `SamoRadnimDanima` | `true` — subotom i nedeljom ne šalje, podsetnik čeka ponedeljak. |
 | `Primaoci` | Adrese odvojene `;`. |
-| `Naslov`, `TeloHtml` | Šablon maila. Oznake: `{Dokument}`, `{Rok}`, `{RokIzTabele}`, `{DanaDoRoka}`, `{Napomena}`, `{Danas}`. |
+| `Naslov`, `TeloHtml` | Šablon maila. Oznake: `{Dokument}`, `{Rok}`, `{RokIzTabele}`, `{DanaDoRoka}`, `{Napomena}`, `{Danas}` — i **bilo koja kolona iz `KoloneZaPracenje` pod svojim imenom**, npr. `{ПОЉЕ}`. |
+| `FolderZaStanje` | Gde se prave `stanje.json` i logovi. Prazno = podfolder `stanje\` pored skripte. Može i `%DESKTOP%\\PodsetnikRokovi-log`. |
 | `Rezim` | `Nacrt` dok se testira, `Posalji` kad je sve u redu. (`Prikazi` otvara mail na ekranu.) |
 
 > **Pazi na prvo pokretanje nad popunjenom tabelom.** Tabela sa stotinak redova čiji su rokovi
@@ -95,6 +96,21 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Instaliraj-Zadatak.ps1
 
 Zadatak se pokreće svaki dan u to vreme, a ako je računar tada bio ugašen — prvog sledećeg
 puta kad se uključi. Uklanjanje: isti fajl sa `-Ukloni`.
+
+## Brza proba na malom fajlu
+
+U repozitorijumu je `podsetnik.config.test.json` — podešen za probnu tabelu `БУШОТИНЕ.xlsx`
+na desktopu, sa kolonama `БУШОТИНА`, `ПОЉЕ`, `РАДОВИ ПОЧИЊУ`, `УРП` i rokom koji je za tri dana:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -Konfiguracija .\podsetnik.config.test.json -Pregled
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\PodsetnikRokovi.ps1 -Konfiguracija .\podsetnik.config.test.json
+```
+
+Prvo pokretanje ispiše šta bi poslalo, drugo napravi nacrt u Outlook folderu **Drafts**.
+Log i `stanje.json` se naprave u `PodsetnikRokovi-log` na desktopu. U probnoj konfiguraciji je
+`PrvoPokretanjeNeSalje` namerno `false` da prvo pokretanje odmah napravi mail — za pravu tabelu
+to vratiti na `true`.
 
 ## Kolone sa kvačicom
 
