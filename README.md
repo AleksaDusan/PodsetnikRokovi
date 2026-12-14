@@ -40,7 +40,27 @@ General: „Run only when user is logged on" — bez toga nema pristupa Excelu i
 | `Primaoci` | adrese odvojene `;` |
 | `Naslov`, `TeloHtml` | šablon; oznake `{Dokument}`, `{Rok}`, `{DanaDoRoka}`, `{Danas}` i svaka praćena kolona |
 | `Rezim` | za Outlook: `Nacrt` = mail u Drafts, `Posalji` = šalje |
+| `Klasifikacija` | TITUS oznaka (svojstvo + vrednost) koja se postavlja na mail; prazno = TITUS traži ručni izbor |
 | `FolderZaStanje` | gde se prave `stanje.json` i log |
+
+### TITUS klasifikacija
+
+Ako firma koristi TITUS, on pri svakom slanju traži ručni izbor klasifikacije i time prekida
+automatsko slanje kroz Outlook. Rešenje je da se na mail unapred postavi ista oznaka koju TITUS
+sam upisuje kad se poruka ručno obeleži — tu oznaku (ime svojstva i vrednost) daje IT/mejl
+administrator. Ovde stoji pod `Klasifikacija`:
+
+```json
+"Klasifikacija": {
+  "Svojstvo": "X-TITUS-Metadata-40",
+  "Vrednost": "<blob koji je dao IT>"
+}
+```
+
+Skripta pre slanja postavi to svojstvo (`UserProperties`) na datu vrednost, pa Outlook poruku
+tretira kao već klasifikovanu. Vrednost je konstantna za dati nivo (ovde „Bez ograničenja /
+Unrestricted"); ako IT promeni oznaku ili verziju, menja se samo ovo polje, kod se ne dira.
+Ostaviti prazno da se klasifikacija ne postavlja.
 
 Provera bez slanja: `-Pregled`. Ispis imena kolona iz zaglavlja: `-Kolone`.
 

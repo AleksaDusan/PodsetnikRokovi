@@ -1,3 +1,7 @@
 # radno stanje i logovi - prave se na racunaru gde skripta radi
 stanje/
 *.log
+
+# pravi config sadrzi interni TITUS token i prave adrese - ostaje samo lokalno;
+# u repou je samo podsetnik.config.primer.json
+podsetnik.config.json

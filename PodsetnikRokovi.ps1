@@ -536,7 +536,9 @@ function Napravi-Mail {
         [AllowEmptyString()][string]$Kopija = '',
         [Parameter(Mandatory = $true)][string]$Naslov,
         [Parameter(Mandatory = $true)][string]$TeloHtml,
-        [ValidateSet('Posalji', 'Nacrt', 'Prikazi')][string]$Rezim = 'Nacrt'
+        [ValidateSet('Posalji', 'Nacrt', 'Prikazi')][string]$Rezim = 'Nacrt',
+        [AllowEmptyString()][string]$KlasifikacijaSvojstvo = '',
+        [AllowEmptyString()][string]$KlasifikacijaVrednost = ''
     )
 
     $mail = $Outlook.CreateItem(0)      # 0 = olMailItem
@@ -544,6 +546,15 @@ function Napravi-Mail {
     if ($Kopija) { $mail.CC = $Kopija }
     $mail.Subject = $Naslov
     $mail.HTMLBody = $TeloHtml
+
+    # TITUS klasifikacija: isto svojstvo i vrednost koje TITUS sam upisuje kad se
+    # poruka rucno obelezi (dobijeno od IT-a). Kad je vec postavljeno, Outlook
+    # poruku tretira kao vec klasifikovanu.
+    if ($KlasifikacijaSvojstvo -and $KlasifikacijaVrednost) {
+        $up = $mail.UserProperties.Find($KlasifikacijaSvojstvo)
+        if ($null -eq $up) { $up = $mail.UserProperties.Add($KlasifikacijaSvojstvo, 1) }  # 1 = olText
+        $up.Value = $KlasifikacijaVrednost
+    }
 
     switch ($Rezim) {
         'Posalji' { $mail.Send();         return 'poslato' }
@@ -673,6 +684,14 @@ try {
         throw "Transport je 'SMTP', ali 'SmtpServer' nije popunjen. Upiši ime internog relej servera."
     }
 
+    # TITUS klasifikacija (samo za Outlook transport): svojstvo + vrednost koje je dao IT
+    $klasSvojstvo = ''
+    $klasVrednost = ''
+    if ($konf.Klasifikacija) {
+        $klasSvojstvo = [string]$konf.Klasifikacija.Svojstvo
+        $klasVrednost = [string]$konf.Klasifikacija.Vrednost
+    }
+
     $folderStanja = Razresi-Putanju ([string]$konf.FolderZaStanje)
     if (-not $folderStanja) { $folderStanja = Join-Path $osnovniFolder 'stanje' }
     if (-not (Test-Path -LiteralPath $folderStanja)) {
@@ -685,7 +704,9 @@ try {
     if ($transport -eq 'SMTP') {
         Zapisi "Pokretanje. Slanje: SMTP relej ($smtpServer`:$smtpPort). Pregled: $([bool]$Pregled). Dana pre roka: $danaPreRoka."
     } else {
-        Zapisi "Pokretanje. Slanje: Outlook, režim '$rezim'. Pregled: $([bool]$Pregled). Dana pre roka: $danaPreRoka."
+        $opisKlas = 'bez klasifikacije (Titus traži ručno)'
+        if ($klasSvojstvo -and $klasVrednost) { $opisKlas = "klasifikacija '$klasSvojstvo' se postavlja automatski" }
+        Zapisi "Pokretanje. Slanje: Outlook, režim '$rezim', $opisKlas. Pregled: $([bool]$Pregled). Dana pre roka: $danaPreRoka."
     }
 
     if (-not $konf.ExcelPutanja) { throw "U konfiguraciji nije popunjeno 'ExcelPutanja'." }
@@ -795,7 +816,9 @@ try {
                                           -Kopija ([string]$konf.Kopija) `
                                           -Naslov $naslov `
                                           -TeloHtml $telo `
-                                          -Rezim $rezim
+                                          -Rezim $rezim `
+                                          -KlasifikacijaSvojstvo $klasSvojstvo `
+                                          -KlasifikacijaVrednost $klasVrednost
                 }
 
                 Zapisi "$ishod - '$($s.Dokument)' (rok $($s.RokTekst), za $($s.DanaDoRoka) dana) -> $($konf.Primaoci)" 'MAIL'
